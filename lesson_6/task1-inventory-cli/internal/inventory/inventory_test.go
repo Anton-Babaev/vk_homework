@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -196,5 +197,212 @@ func TestInventoryQueries(t *testing.T) {
 	}
 	if _, ok := inv.FindItemByName("Нет такого"); ok {
 		t.Fatal("FindItemByName(\"Нет такого\") не должен находить")
+	}
+}
+
+// failAfterReader отдаёт данные, а затем возвращает не-EOF ошибку.
+// Нужен, чтобы проверить ветку «чтение файла» в Load.
+type failAfterReader struct {
+	data []byte
+	done bool
+}
+
+func (r *failAfterReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, errors.New("read failed")
+	}
+	r.done = true
+	n := copy(p, r.data)
+	return n, nil
+}
+
+// TestLoad_ReadError проверяет, что ошибка чтения (не EOF) попадает в
+// объединённую ошибку, а уже прочитанные строки сохраняются.
+func TestLoad_ReadError(t *testing.T) {
+	r := &failAfterReader{data: []byte("Weapon|1|Меч|10|3|2.5\n")}
+	inv := New()
+	err := inv.Load(r)
+	if err == nil {
+		t.Fatal("ожидалась ошибка чтения")
+	}
+	if !strings.Contains(err.Error(), "чтение файла") {
+		t.Fatalf("ошибка = %q, ожидалось «чтение файла»", err)
+	}
+	if inv.Len() != 1 {
+		t.Fatalf("предметов %d, want 1", inv.Len())
+	}
+}
+
+// TestParseItemError проверяет Error и Unwrap типизированной ошибки.
+func TestParseItemError(t *testing.T) {
+	cause := errors.New("причина")
+	pie := &ParseItemError{Line: 3, Value: "bad", Err: cause}
+
+	if !errors.Is(pie, cause) {
+		t.Fatal("Unwrap должен возвращать исходную ошибку")
+	}
+	msg := pie.Error()
+	for _, want := range []string{"строка 3", "bad", "причина"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("Error() = %q, ожидалось вхождение %q", msg, want)
+		}
+	}
+}
+
+// TestFindByID проверяет поиск по ID: найден и не найден.
+func TestFindByID(t *testing.T) {
+	inv := New()
+	id := inv.AddItem(item.NewWeapon("Меч", 2.5, 10, 3))
+
+	got, ok := inv.FindByID(id)
+	if !ok {
+		t.Fatalf("FindByID(%d) не нашёл предмет", id)
+	}
+	if got.Name() != "Меч" {
+		t.Fatalf("найден %q, ожидался «Меч»", got.Name())
+	}
+	if _, ok := inv.FindByID(999); ok {
+		t.Fatal("FindByID(999) не должен находить")
+	}
+}
+
+// TestDeleteByID проверяет удаление: успех, повторное удаление, состояние.
+func TestDeleteByID(t *testing.T) {
+	inv := New()
+	id1 := inv.AddItem(item.NewWeapon("Меч", 2.5, 10, 3))
+	id2 := inv.AddItem(item.NewArmor("Щит", 5, 8, 2))
+
+	if !inv.DeleteByID(id1) {
+		t.Fatal("DeleteByID существующего предмета вернул false")
+	}
+	if inv.Len() != 1 {
+		t.Fatalf("после удаления предметов %d, want 1", inv.Len())
+	}
+	if _, ok := inv.FindByID(id1); ok {
+		t.Fatal("удалённый предмет всё ещё находится")
+	}
+	if _, ok := inv.FindByID(id2); !ok {
+		t.Fatal("второй предмет должен остаться")
+	}
+	if inv.DeleteByID(id1) {
+		t.Fatal("повторное удаление должно вернуть false")
+	}
+}
+
+// TestBrokenItems_AllTypes проверяет, что BrokenItems ловит сломанное
+// оружие, броню и пустое зелье, но не трогает целые.
+func TestBrokenItems_AllTypes(t *testing.T) {
+	inv := New()
+	inv.AddItem(item.NewWeapon("Целый меч", 1, 5, 3))         // целое
+	inv.AddItem(item.NewWeapon("Сломанный меч", 1, 5, 0))     // сломано
+	inv.AddItem(item.NewArmor("Целая броня", 1, 5, 2))        // целая
+	inv.AddItem(item.NewArmor("Сломанная броня", 1, 5, 0))    // сломана
+	inv.AddItem(item.NewPotion("Полное зелье", 1, "heal", 2)) // есть заряды
+	inv.AddItem(item.NewPotion("Пустое зелье", 1, "heal", 0)) // исчерпано
+
+	got := inv.BrokenItems()
+	if len(got) != 3 {
+		t.Fatalf("BrokenItems = %d, want 3", len(got))
+	}
+	names := map[string]bool{}
+	for _, it := range got {
+		names[it.Name()] = true
+	}
+	for _, want := range []string{"Сломанный меч", "Сломанная броня", "Пустое зелье"} {
+		if !names[want] {
+			t.Fatalf("в BrokenItems нет %q (есть %v)", want, names)
+		}
+	}
+}
+
+// errWriter — io.Writer, всегда возвращающий ошибку (для ветки flush).
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+// notStorable — item.Item, который НЕ реализует item.Storable.
+// Нужен, чтобы проверить ветку Save с неподдерживаемым типом.
+type notStorable struct{}
+
+func (notStorable) Name() string         { return "чужой" }
+func (notStorable) Weight() float64      { return 1 }
+func (notStorable) ID() int              { return 0 }
+func (notStorable) SetID(int)            {}
+func (notStorable) Use() (string, error) { return "", nil }
+
+// TestBrokenItems_UnknownType проверяет ветку default: предмет
+// неизвестного типа не считается сломанным.
+func TestBrokenItems_UnknownType(t *testing.T) {
+	inv := New()
+	inv.AddItem(notStorable{})
+
+	if got := inv.BrokenItems(); len(got) != 0 {
+		t.Fatalf("BrokenItems = %d, want 0 для неизвестного типа", len(got))
+	}
+}
+
+// failingStorable — item.Item, чей Serialize всегда возвращает ошибку.
+// Нужен, чтобы проверить ветку ошибки сериализации в Save.
+type failingStorable struct{ notStorable }
+
+func (failingStorable) Serialize(io.Writer) error   { return errors.New("serialize failed") }
+func (failingStorable) Deserialize(io.Reader) error { return nil }
+
+// TestSave_SerializeError проверяет, что ошибка Serialize всплывает из Save.
+func TestSave_SerializeError(t *testing.T) {
+	inv := New()
+	inv.AddItem(failingStorable{})
+
+	var buf strings.Builder
+	err := inv.Save(&buf)
+	if err == nil {
+		t.Fatal("ожидалась ошибка сериализации")
+	}
+	if !strings.Contains(err.Error(), "serialize failed") {
+		t.Fatalf("ошибка = %q, ожидалось «serialize failed»", err)
+	}
+}
+
+// TestSave_NotStorable проверяет, что Save отвергает тип без Storable.
+func TestSave_NotStorable(t *testing.T) {
+	inv := New()
+	inv.AddItem(notStorable{})
+
+	var buf strings.Builder
+	err := inv.Save(&buf)
+	if err == nil {
+		t.Fatal("ожидалась ошибка о нереализованном Storable")
+	}
+	if !strings.Contains(err.Error(), "Storable") {
+		t.Fatalf("ошибка = %q, ожидалось упоминание Storable", err)
+	}
+}
+
+// TestSave_WriteError проверяет, что ошибка writer всплывает из Save.
+func TestSave_WriteError(t *testing.T) {
+	inv := New()
+	inv.AddItem(item.NewWeapon("Меч", 2.5, 10, 3))
+
+	if err := inv.Save(errWriter{}); err == nil {
+		t.Fatal("ожидалась ошибка записи")
+	}
+}
+
+// TestParseItemLine_Errors проверяет ошибки разбора одной строки.
+func TestParseItemLine_Errors(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{"меньше двух полей", "Weapon"},
+		{"неизвестный тип", "Unknown|1|X|1|1|1"},
+		{"битые поля", "Weapon|1|Меч|10|3|abc"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := parseItemLine(tc.input); err == nil {
+				t.Fatal("ожидалась ошибка разбора")
+			}
+		})
 	}
 }
