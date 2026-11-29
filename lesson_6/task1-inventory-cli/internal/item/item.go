@@ -307,6 +307,30 @@ func KindName(it Item) string {
 	}
 }
 
+// DescribeItem возвращает описание предмета. Обрабатывает и nil-интерфейс,
+// и typed nil (например, var w *Weapon; w == nil), возвращая
+// "Предмет отсутствует" в обоих случаях.
+func DescribeItem(i Item) string {
+	if i == nil {
+		return "Предмет отсутствует"
+	}
+	switch v := i.(type) {
+	case *Weapon:
+		if v == nil {
+			return "Предмет отсутствует"
+		}
+	case *Armor:
+		if v == nil {
+			return "Предмет отсутствует"
+		}
+	case *Potion:
+		if v == nil {
+			return "Предмет отсутствует"
+		}
+	}
+	return fmt.Sprintf("%s (вес: %.2f)", i.Name(), i.Weight())
+}
+
 // ============================================================
 // Чтение строки
 // ============================================================

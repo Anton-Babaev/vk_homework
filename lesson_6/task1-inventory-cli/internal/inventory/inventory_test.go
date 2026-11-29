@@ -172,3 +172,29 @@ func TestAddItem_NextIDAfterLoad(t *testing.T) {
 		t.Fatalf("новый ID = %d, ожидался 6", id)
 	}
 }
+
+// TestInventoryQueries проверяет методы-запросы, перенесённые из ДЗ5:
+// Weapons, BrokenItems, ItemNames, FindItemByName.
+func TestInventoryQueries(t *testing.T) {
+	inv := New()
+	inv.AddItem(item.NewWeapon("Меч", 2.5, 10, 3))        // ID 1
+	inv.AddItem(item.NewArmor("Щит", 5, 8, 2))            // ID 2
+	inv.AddItem(item.NewPotion("Зелье", 0.5, "heal", 2))  // ID 3
+	inv.AddItem(item.NewWeapon("Сломанный лук", 1, 5, 0)) // ID 4, сломан
+
+	if got := inv.Weapons(); len(got) != 2 {
+		t.Fatalf("Weapons = %d, want 2", len(got))
+	}
+	if got := inv.BrokenItems(); len(got) != 1 {
+		t.Fatalf("BrokenItems = %d, want 1 (сломанный лук)", len(got))
+	}
+	if got := inv.ItemNames(); len(got) != 4 {
+		t.Fatalf("ItemNames = %d, want 4", len(got))
+	}
+	if _, ok := inv.FindItemByName("Щит"); !ok {
+		t.Fatal("FindItemByName(\"Щит\") не нашёл предмет")
+	}
+	if _, ok := inv.FindItemByName("Нет такого"); ok {
+		t.Fatal("FindItemByName(\"Нет такого\") не должен находить")
+	}
+}

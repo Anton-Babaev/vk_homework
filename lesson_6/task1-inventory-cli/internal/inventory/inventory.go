@@ -78,6 +78,75 @@ func (inv *Inventory) DeleteByID(id int) bool {
 }
 
 // ============================================================
+// Запросы к инвентарю (перенесены из ДЗ5 без изменений)
+// ============================================================
+
+// Filter возвращает элементы, для которых predicate вернул true.
+func Filter[T any](items []T, predicate func(T) bool) []T {
+	result := make([]T, 0, len(items))
+	for _, it := range items {
+		if predicate(it) {
+			result = append(result, it)
+		}
+	}
+	return result
+}
+
+// Map применяет transform к каждому элементу и возвращает результат.
+func Map[T any, R any](items []T, transform func(T) R) []R {
+	result := make([]R, 0, len(items))
+	for _, it := range items {
+		result = append(result, transform(it))
+	}
+	return result
+}
+
+// Find возвращает первый элемент, удовлетворяющий condition.
+func Find[T any](items []T, condition func(T) bool) (T, bool) {
+	for _, it := range items {
+		if condition(it) {
+			return it, true
+		}
+	}
+	var zero T
+	return zero, false
+}
+
+// Weapons возвращает всё оружие инвентаря.
+func (inv *Inventory) Weapons() []*item.Weapon {
+	filtered := Filter(inv.items, func(i item.Item) bool {
+		_, ok := i.(*item.Weapon)
+		return ok
+	})
+	return Map(filtered, func(i item.Item) *item.Weapon { return i.(*item.Weapon) })
+}
+
+// BrokenItems возвращает предметы, которые больше нельзя использовать.
+func (inv *Inventory) BrokenItems() []item.Item {
+	return Filter(inv.items, func(i item.Item) bool {
+		switch v := i.(type) {
+		case *item.Weapon:
+			return v.Durability <= 0
+		case *item.Armor:
+			return v.Durability <= 0
+		case *item.Potion:
+			return v.Charges <= 0
+		}
+		return false
+	})
+}
+
+// ItemNames возвращает названия всех предметов.
+func (inv *Inventory) ItemNames() []string {
+	return Map(inv.items, func(i item.Item) string { return i.Name() })
+}
+
+// FindItemByName ищет предмет по названию.
+func (inv *Inventory) FindItemByName(name string) (item.Item, bool) {
+	return Find(inv.items, func(i item.Item) bool { return i.Name() == name })
+}
+
+// ============================================================
 // Загрузка / сохранение
 // ============================================================
 

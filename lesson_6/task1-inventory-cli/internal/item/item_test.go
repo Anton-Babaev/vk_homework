@@ -94,3 +94,17 @@ func TestUse_PotionExhausted(t *testing.T) {
 		t.Fatalf("ожидалась ErrExhausted, получено %v", err)
 	}
 }
+
+// TestDescribeItem проверяет обработку nil и typed nil.
+func TestDescribeItem(t *testing.T) {
+	if got := DescribeItem(nil); got != "Предмет отсутствует" {
+		t.Fatalf("nil: got %q, want «Предмет отсутствует»", got)
+	}
+	var w *Weapon
+	if got := DescribeItem(w); got != "Предмет отсутствует" {
+		t.Fatalf("typed nil: got %q, want «Предмет отсутствует»", got)
+	}
+	if got := DescribeItem(NewWeapon("Меч", 2.5, 10, 3)); got != "Меч (вес: 2.50)" {
+		t.Fatalf("weapon: got %q, want «Меч (вес: 2.50)»", got)
+	}
+}
