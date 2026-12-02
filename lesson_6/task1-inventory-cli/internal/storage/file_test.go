@@ -78,15 +78,15 @@ func TestFileStorage_BrokenLineError(t *testing.T) {
 	}
 }
 
-// TestFileStorage_LoadOpenError проверяет ошибку открытия, отличную от
-// «файл не существует»: путь указывает на каталог.
-func TestFileStorage_LoadOpenError(t *testing.T) {
+// TestFileStorage_LoadFromDirectoryFails проверяет, что загрузка по пути к
+// каталогу (а не к файлу) завершается ошибкой. Открытие каталога может
+// пройти успешно, но чтение из него как из файла падает.
+func TestFileStorage_LoadFromDirectoryFails(t *testing.T) {
 	dir := t.TempDir()
 	s := NewFileStorage(dir) // каталог вместо файла
 
-	_, err := s.Load()
-	if err == nil {
-		t.Fatal("ожидалась ошибка открытия каталога как файла")
+	if _, err := s.Load(); err == nil {
+		t.Fatal("ожидалась ошибка загрузки из каталога")
 	}
 }
 
@@ -105,13 +105,18 @@ func TestFileStorage_SaveCreateTempError(t *testing.T) {
 	}
 }
 
-// TestFileStorage_SaveWriteError проверяет, что ошибка сериализации
-// всплывает из Save и временный файл не остаётся.
+// TestFileStorage_SaveWriteError проверяет, что при ошибке сериализации
+// старый файл остаётся нетронутым, а временный файл удаляется.
 func TestFileStorage_SaveWriteError(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "inv.txt")
-	s := NewFileStorage(path)
+	// Старое сохранение, которое должно пережить ошибку записи.
+	const oldContent = "Weapon|1|Меч|10|3|2.5\n"
+	if err := os.WriteFile(path, []byte(oldContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
+	s := NewFileStorage(path)
 	inv := inventory.New()
 	inv.AddItem(failingItem{})
 
@@ -119,12 +124,22 @@ func TestFileStorage_SaveWriteError(t *testing.T) {
 		t.Fatal("ожидалась ошибка записи")
 	}
 
+	// Старый файл цел, содержимое не изменилось.
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("старый файл должен остаться: %v", err)
+	}
+	if string(got) != oldContent {
+		t.Fatalf("содержимое изменилось:\n got  %q\n want %q", got, oldContent)
+	}
+
+	// Временных файлов не осталось — только сам inv.txt.
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 0 {
-		t.Fatalf("после ошибки осталось %d файлов, ожидалось 0", len(entries))
+	if len(entries) != 1 {
+		t.Fatalf("в каталоге %d файлов, ожидался 1 (только inv.txt)", len(entries))
 	}
 }
 
