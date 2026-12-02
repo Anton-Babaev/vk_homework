@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,3 +77,82 @@ func TestFileStorage_BrokenLineError(t *testing.T) {
 		t.Fatalf("валидных предметов %d, want 1", inv.Len())
 	}
 }
+
+// TestFileStorage_LoadFromDirectoryFails проверяет, что загрузка по пути к
+// каталогу (а не к файлу) завершается ошибкой. Открытие каталога может
+// пройти успешно, но чтение из него как из файла падает.
+func TestFileStorage_LoadFromDirectoryFails(t *testing.T) {
+	dir := t.TempDir()
+	s := NewFileStorage(dir) // каталог вместо файла
+
+	if _, err := s.Load(); err == nil {
+		t.Fatal("ожидалась ошибка загрузки из каталога")
+	}
+}
+
+// TestFileStorage_SaveCreateTempError проверяет ошибку создания временного
+// файла, когда каталог не существует.
+func TestFileStorage_SaveCreateTempError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "no-such-dir", "inv.txt")
+	s := NewFileStorage(path)
+
+	err := s.Save(inventory.New())
+	if err == nil {
+		t.Fatal("ожидалась ошибка создания временного файла")
+	}
+	if !strings.Contains(err.Error(), "create temp") {
+		t.Fatalf("ошибка = %q, ожидалось «create temp»", err)
+	}
+}
+
+// TestFileStorage_SaveWriteError проверяет, что при ошибке сериализации
+// старый файл остаётся нетронутым, а временный файл удаляется.
+func TestFileStorage_SaveWriteError(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "inv.txt")
+	// Старое сохранение, которое должно пережить ошибку записи.
+	const oldContent = "Weapon|1|Меч|10|3|2.5\n"
+	if err := os.WriteFile(path, []byte(oldContent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	s := NewFileStorage(path)
+	inv := inventory.New()
+	inv.AddItem(failingItem{})
+
+	if err := s.Save(inv); err == nil {
+		t.Fatal("ожидалась ошибка записи")
+	}
+
+	// Старый файл цел, содержимое не изменилось.
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("старый файл должен остаться: %v", err)
+	}
+	if string(got) != oldContent {
+		t.Fatalf("содержимое изменилось:\n got  %q\n want %q", got, oldContent)
+	}
+
+	// Временных файлов не осталось — только сам inv.txt.
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("в каталоге %d файлов, ожидался 1 (только inv.txt)", len(entries))
+	}
+}
+
+// failingItem — item.Item, чей Serialize всегда возвращает ошибку.
+// Нужен для проверки ветки ошибки записи в хранилищах.
+type failingItem struct{}
+
+func (failingItem) Name() string         { return "сломанный" }
+func (failingItem) Weight() float64      { return 1 }
+func (failingItem) ID() int              { return 0 }
+func (failingItem) SetID(int)            {}
+func (failingItem) Use() (string, error) { return "", nil }
+func (failingItem) Serialize(io.Writer) error {
+	return errors.New("serialize failed")
+}
+func (failingItem) Deserialize(io.Reader) error { return nil }

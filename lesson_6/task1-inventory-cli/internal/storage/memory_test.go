@@ -26,6 +26,19 @@ func TestMemoryStorage_RoundTrip(t *testing.T) {
 	}
 }
 
+// TestMemoryStorage_EmptyLoad проверяет, что пустое хранилище даёт
+// пустой инвентарь без ошибки.
+func TestMemoryStorage_EmptyLoad(t *testing.T) {
+	s := NewMemoryStorage()
+	inv, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load пустого хранилища: %v", err)
+	}
+	if inv.Len() != 0 {
+		t.Fatalf("предметов %d, want 0", inv.Len())
+	}
+}
+
 // TestMemoryStorage_BrokenLineError проверяет, что in-memory хранилище
 // обрабатывает битую строку так же, как файловое (бонус ДЗ6).
 func TestMemoryStorage_BrokenLineError(t *testing.T) {
@@ -43,5 +56,20 @@ func TestMemoryStorage_BrokenLineError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "битая строка") {
 		t.Fatalf("ошибка должна быть обёрнута как «битая строка»: %v", err)
+	}
+}
+
+// TestMemoryStorage_SaveError проверяет, что ошибка сериализации
+// всплывает из Save и не портит ранее сохранённые данные.
+func TestMemoryStorage_SaveError(t *testing.T) {
+	s := NewMemoryStorage()
+	inv := inventory.New()
+	inv.AddItem(failingItem{})
+
+	if err := s.Save(inv); err == nil {
+		t.Fatal("ожидалась ошибка сериализации")
+	}
+	if len(s.data) != 0 {
+		t.Fatalf("данные не должны сохраниться при ошибке, есть %q", s.data)
 	}
 }
